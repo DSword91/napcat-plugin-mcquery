@@ -1,0 +1,22 @@
+{
+  "name": "napcat-plugin-mcquery",
+  "plugin": "MC服务器查询",
+  "version": "1.0.0",
+  "main": "index.mjs",
+  "type": "module",
+  "description": "查询 Minecraft 服务器状态的 NapCat 插件",
+  "author": "BK",
+  "napcat": {
+    "tags": ["工具", "Minecraft"],
+    "minVersion": "4.14.0"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.0",
+    "vite": "^6.0.0",
+    "napcat-types": "latest"
+  },
+  "scripts": {
+    "build": "vite build",
+    "typecheck": "tsc --noEmit"
+  }
+}
