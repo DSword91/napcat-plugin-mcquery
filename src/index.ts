@@ -269,7 +269,7 @@ export const plugin_config_ui = [
   {
     key: "servers",
     label: "服务器列表配置（JSON 数组）",
-    type: "textarea",
+    type: "string",
     default: JSON.stringify(DEFAULT_CONFIG.servers, null, 2),
     description: SERVER_FIELD_DOCS,
   },
