@@ -1,4 +1,4 @@
-# Release v1.1.0 - MCQuery 查询插件重构升级
+# Release v2.1.0 - MCQuery 查询插件重构升级
 
 ## 🚀 升级亮点
 
