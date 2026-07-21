@@ -9,7 +9,8 @@ const DEFAULT_CONFIG = {
     { name: "副服", host: "mc2.example.com", port: 25565 }
   ],
   allowedGroupIds: "",
-  command: "查询服务器"
+  command: "查询服务器",
+  uapisApiKey: ""
 };
 let config = { ...DEFAULT_CONFIG };
 let pluginCtx = null;
@@ -54,14 +55,16 @@ function normalizeConfig(raw) {
   return {
     servers: servers ? servers.length ? servers : [...DEFAULT_CONFIG.servers] : [...config.servers],
     allowedGroupIds: String((raw == null ? void 0 : raw.allowedGroupIds) ?? DEFAULT_CONFIG.allowedGroupIds),
-    command: String((raw == null ? void 0 : raw.command) ?? DEFAULT_CONFIG.command).trim() || DEFAULT_CONFIG.command
+    command: String((raw == null ? void 0 : raw.command) ?? DEFAULT_CONFIG.command).trim() || DEFAULT_CONFIG.command,
+    uapisApiKey: String((raw == null ? void 0 : raw.uapisApiKey) ?? DEFAULT_CONFIG.uapisApiKey).trim()
   };
 }
 function getUiConfig() {
   return {
     servers: JSON.stringify(config.servers, null, 2),
     allowedGroupIds: config.allowedGroupIds,
-    command: config.command
+    command: config.command,
+    uapisApiKey: config.uapisApiKey
   };
 }
 function saveConfig() {
@@ -104,7 +107,7 @@ const plugin_onmessage = async (ctx, event) => {
   const groupId = String(event.group_id);
   const userId = String(event.user_id);
   const isAllowed = isGroupAllowed(config.allowedGroupIds, groupId);
-  if (rawMsg.startsWith("服务器 ") && userId === "594850008") {
+  if (rawMsg.startsWith("服务器 ") && userId === "10001") {
     const mcCmd = rawMsg.substring(4).trim();
     if (!mcCmd) return;
     const targetSrv = config.servers[0];
@@ -193,6 +196,13 @@ const plugin_config_ui = [
     type: "string",
     default: "查询服务器",
     description: "发送此文本触发服务器状态查询"
+  },
+  {
+    key: "uapisApiKey",
+    label: "uapis.cn API Key",
+    type: "string",
+    default: "",
+    description: "uapis.cn MC 状态查询 API 密钥（可选。当 SLP 直连超时时，使用此 Key 调用 API 兜底查询）"
   }
 ];
 const plugin_get_config = () => getUiConfig();
@@ -218,7 +228,7 @@ const plugin_on_config_change = (_ctx, _ui, key, value) => {
 };
 function queryUapisApi(host, port) {
   return new Promise((resolve2, reject) => {
-    const apiKey = process.env.UAPIS_API_KEY || "";
+    const apiKey = config.uapisApiKey ? config.uapisApiKey.trim() : "";
     const server = port && port !== 25565 ? `${host}:${port}` : host;
     const url = `https://uapis.cn/api/v1/game/minecraft/serverstatus?server=${encodeURIComponent(server)}`;
     const headers = {};

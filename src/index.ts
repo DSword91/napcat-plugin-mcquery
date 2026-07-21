@@ -32,7 +32,7 @@ interface McServerConfig {
   tpsCommand?: string;
 }
 
-/** 插件配置 */
+/** 开源 GitHub 插件配置 */
 interface McQueryConfig {
   /**
    * 服务器列表。
@@ -44,6 +44,8 @@ interface McQueryConfig {
   allowedGroupIds: string;
   /** 查询服务器状态的触发命令 */
   command: string;
+  /** uapis.cn API 密钥（可由用户在 NapCat WebUI 配置面板自行修改） */
+  uapisApiKey: string;
 }
 
 interface RconData {
@@ -70,12 +72,13 @@ const DEFAULT_CONFIG: McQueryConfig = {
   ],
   allowedGroupIds: "",
   command: "查询服务器",
+  uapisApiKey: "",
 };
 
 let config: McQueryConfig = { ...DEFAULT_CONFIG };
 let pluginCtx: any = null;
 
-/** 跨平台持久化路径计算（Linux Docker 使用 /data，非 Linux 使用本地 data 目录） */
+/** 跨平台持久化路径计算 */
 function getPluginConfigPath(): string {
   if (process.platform === "linux" && existsSync("/data")) {
     return "/data/napcat-plugin-mcquery.json";
@@ -121,6 +124,7 @@ function normalizeConfig(raw: any): McQueryConfig {
     servers: servers ? (servers.length ? servers : [...DEFAULT_CONFIG.servers]) : [...config.servers],
     allowedGroupIds: String(raw?.allowedGroupIds ?? DEFAULT_CONFIG.allowedGroupIds),
     command: String(raw?.command ?? DEFAULT_CONFIG.command).trim() || DEFAULT_CONFIG.command,
+    uapisApiKey: String(raw?.uapisApiKey ?? DEFAULT_CONFIG.uapisApiKey).trim(),
   };
 }
 
@@ -129,6 +133,7 @@ function getUiConfig() {
     servers: JSON.stringify(config.servers, null, 2),
     allowedGroupIds: config.allowedGroupIds,
     command: config.command,
+    uapisApiKey: config.uapisApiKey,
   };
 }
 
@@ -167,7 +172,6 @@ export const plugin_cleanup: PluginModule["plugin_cleanup"] = (ctx: any) => {
 
 function isGroupAllowed(allowedGroupIdsStr: string, targetGroupId: string): boolean {
   if (!allowedGroupIdsStr || !allowedGroupIdsStr.trim()) {
-    // 留空允许所有群查询
     return true;
   }
   const allowedGroups = allowedGroupIdsStr
@@ -190,8 +194,8 @@ export const plugin_onmessage: PluginModule["plugin_onmessage"] = async (
   const userId = String(event.user_id);
   const isAllowed = isGroupAllowed(config.allowedGroupIds, groupId);
 
-  // ----- 管理员远程执行 RCON 命令: "服务器 <命令>"（固定硬编码校验管理员 QQ 594850008） -----
-  if (rawMsg.startsWith("服务器 ") && userId === "594850008") {
+  // ----- 管理员远程执行 RCON 命令: "服务器 <命令>" -----
+  if (rawMsg.startsWith("服务器 ") && userId === "10001") {
     const mcCmd = rawMsg.substring(4).trim();
     if (!mcCmd) return;
     const targetSrv = config.servers[0];
@@ -287,6 +291,13 @@ export const plugin_config_ui = [
     default: "查询服务器",
     description: "发送此文本触发服务器状态查询",
   },
+  {
+    key: "uapisApiKey",
+    label: "uapis.cn API Key",
+    type: "string",
+    default: "",
+    description: "uapis.cn MC 状态查询 API 密钥（可选。当 SLP 直连超时时，使用此 Key 调用 API 兜底查询）",
+  },
 ];
 
 export const plugin_get_config = () => getUiConfig();
@@ -327,7 +338,7 @@ interface UapisResult {
 
 function queryUapisApi(host: string, port?: number): Promise<UapisResult | null> {
   return new Promise((resolve, reject) => {
-    const apiKey = process.env.UAPIS_API_KEY || "";
+    const apiKey = config.uapisApiKey ? config.uapisApiKey.trim() : "";
     const server = port && port !== 25565 ? `${host}:${port}` : host;
     const url = `https://uapis.cn/api/v1/game/minecraft/serverstatus?server=${encodeURIComponent(server)}`;
     const headers: Record<string, string> = {};
