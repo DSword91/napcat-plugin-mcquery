@@ -65,8 +65,8 @@ interface McSlpResult {
 
 const DEFAULT_CONFIG: McQueryConfig = {
   servers: [
-    { name: "主服", host: "mc.myluck.top", port: 25565 },
-    { name: "副服", host: "mc2.myluck.top", port: 25565 },
+    { name: "主服", host: "mc.example.com", port: 25565 },
+    { name: "副服", host: "mc2.example.com", port: 25565 },
   ],
   allowedGroupIds: "",
   command: "查询服务器",
@@ -327,11 +327,13 @@ interface UapisResult {
 
 function queryUapisApi(host: string, port?: number): Promise<UapisResult | null> {
   return new Promise((resolve, reject) => {
-    const apiKey = "uapi-xky-qzi-4RR4iKGwZ5aHlZjohyGjBAUDtRng33c7";
+    const apiKey = process.env.UAPIS_API_KEY || "";
     const server = port && port !== 25565 ? `${host}:${port}` : host;
     const url = `https://uapis.cn/api/v1/game/minecraft/serverstatus?server=${encodeURIComponent(server)}`;
+    const headers: Record<string, string> = {};
+    if (apiKey) headers["Authorization"] = `Bearer ${apiKey}`;
     const req = https.get(url, {
-      headers: { "Authorization": `Bearer ${apiKey}` },
+      headers,
       timeout: 6000,
     }, (res) => {
       let body = "";

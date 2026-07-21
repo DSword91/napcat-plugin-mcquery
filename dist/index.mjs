@@ -5,8 +5,8 @@ import { existsSync, readFileSync, mkdirSync, writeFileSync } from "fs";
 import { resolve, join, dirname } from "path";
 const DEFAULT_CONFIG = {
   servers: [
-    { name: "主服", host: "mc.myluck.top", port: 25565 },
-    { name: "副服", host: "mc2.myluck.top", port: 25565 }
+    { name: "主服", host: "mc.example.com", port: 25565 },
+    { name: "副服", host: "mc2.example.com", port: 25565 }
   ],
   allowedGroupIds: "",
   command: "查询服务器"
@@ -218,11 +218,13 @@ const plugin_on_config_change = (_ctx, _ui, key, value) => {
 };
 function queryUapisApi(host, port) {
   return new Promise((resolve2, reject) => {
-    const apiKey = "uapi-xky-qzi-4RR4iKGwZ5aHlZjohyGjBAUDtRng33c7";
+    const apiKey = process.env.UAPIS_API_KEY || "";
     const server = port && port !== 25565 ? `${host}:${port}` : host;
     const url = `https://uapis.cn/api/v1/game/minecraft/serverstatus?server=${encodeURIComponent(server)}`;
+    const headers = {};
+    if (apiKey) headers["Authorization"] = `Bearer ${apiKey}`;
     const req = https.get(url, {
-      headers: { "Authorization": `Bearer ${apiKey}` },
+      headers,
       timeout: 6e3
     }, (res) => {
       let body = "";
