@@ -25,7 +25,7 @@ NapCat 原生插件，用来查询 Minecraft **Java 版**服务器状态。
 
 ### 高清卡片效果：
 
-![MC服务器查询状态渲染图](assets/preview_v2.png)
+![MC服务器查询状态渲染图](https://raw.githubusercontent.com/DSword91/napcat-plugin-mcquery/main/assets/preview_v2.png)
 
 ### 纯文本效果：
 
