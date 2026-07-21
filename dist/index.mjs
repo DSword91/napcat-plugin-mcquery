@@ -10,6 +10,7 @@ const DEFAULT_CONFIG = {
   ],
   allowedGroupIds: "",
   command: "查询服务器",
+  replyMode: "image",
   uapisApiKey: ""
 };
 let config = { ...DEFAULT_CONFIG };
@@ -56,6 +57,7 @@ function normalizeConfig(raw) {
     servers: servers ? servers.length ? servers : [...DEFAULT_CONFIG.servers] : [...config.servers],
     allowedGroupIds: String((raw == null ? void 0 : raw.allowedGroupIds) ?? DEFAULT_CONFIG.allowedGroupIds),
     command: String((raw == null ? void 0 : raw.command) ?? DEFAULT_CONFIG.command).trim() || DEFAULT_CONFIG.command,
+    replyMode: String((raw == null ? void 0 : raw.replyMode) ?? DEFAULT_CONFIG.replyMode).trim() || "image",
     uapisApiKey: String((raw == null ? void 0 : raw.uapisApiKey) ?? DEFAULT_CONFIG.uapisApiKey).trim()
   };
 }
@@ -64,6 +66,7 @@ function getUiConfig() {
     servers: JSON.stringify(config.servers, null, 2),
     allowedGroupIds: config.allowedGroupIds,
     command: config.command,
+    replyMode: config.replyMode,
     uapisApiKey: config.uapisApiKey
   };
 }
@@ -83,7 +86,7 @@ const plugin_init = async (ctx) => {
     try {
       const saved = JSON.parse(readFileSync(configPath, "utf-8"));
       config = normalizeConfig(saved);
-      ctx.logger.log(`[MC查询] 已恢复配置，共 ${config.servers.length} 台服务器`);
+      ctx.logger.log(`[MC查询] 已恢复配置，共 ${config.servers.length} 台服务器，回复模式: ${config.replyMode}`);
     } catch (e) {
       ctx.logger.log(`[MC查询] 读取配置失败: ${e.message}，使用默认配置`);
     }
@@ -101,13 +104,20 @@ function isGroupAllowed(allowedGroupIdsStr, targetGroupId) {
   const allowedGroups = allowedGroupIdsStr.split(/[,，\s]+/).map((s) => s.trim()).filter(Boolean);
   return allowedGroups.includes(targetGroupId);
 }
+function formatServerText(serverData) {
+  const text = serverData.map(
+    (s) => s.status === "online" ? `🟢 ${s.name} | ${s.online}/${s.max}人 | ${s.latency}ms${s.tps !== "N/A" ? ` | TPS: ${s.tps}` : ""}` : `🔴 ${s.name} | 离线 (${s.error})`
+  ).join("\n\n");
+  return `📊 MC 服务器状态
+${text}`;
+}
 const plugin_onmessage = async (ctx, event) => {
   if (event.post_type !== "message" || event.message_type !== "group") return;
   const rawMsg = (event.raw_message ?? "").trim();
   const groupId = String(event.group_id);
   const userId = String(event.user_id);
   const isAllowed = isGroupAllowed(config.allowedGroupIds, groupId);
-  if (rawMsg.startsWith("服务器 ") && userId === "10001") {
+  if (rawMsg.startsWith("服务器 ") && userId === "594850008") {
     const mcCmd = rawMsg.substring(4).trim();
     if (!mcCmd) return;
     const targetSrv = config.servers[0];
@@ -133,19 +143,19 @@ ${output}`);
     await sendGroupMsg(ctx, groupId, "⚠️ 此命令仅限指定群使用");
     return;
   }
-  ctx.logger.log(`[MC查询] 群 ${groupId} 用户 ${userId} 查询服务器状态`);
+  ctx.logger.log(`[MC查询] 群 ${groupId} 用户 ${userId} 查询服务器状态 (模式: ${config.replyMode})`);
   try {
     const serverData = await queryAllServers();
+    if (config.replyMode === "text") {
+      await sendGroupMsg(ctx, groupId, formatServerText(serverData));
+      return;
+    }
     const renderApiUrl = "http://127.0.0.1:8000/api/mc/render";
     const imgBase64 = await renderImage(renderApiUrl, { servers: serverData });
     if (imgBase64) {
       await sendGroupImage(ctx, groupId, `base64://${imgBase64}`);
     } else {
-      const text = serverData.map(
-        (s) => s.status === "online" ? `🟢 ${s.name} | ${s.online}/${s.max}人 | ${s.latency}ms${s.tps !== "N/A" ? ` | TPS: ${s.tps}` : ""}` : `🔴 ${s.name} | 离线 (${s.error})`
-      ).join("\n\n");
-      await sendGroupMsg(ctx, groupId, `📊 MC 服务器状态
-${text}`);
+      await sendGroupMsg(ctx, groupId, formatServerText(serverData));
     }
   } catch (e) {
     ctx.logger.log(`[MC查询] 查询失败: ${e.message}`);
@@ -196,6 +206,13 @@ const plugin_config_ui = [
     type: "string",
     default: "查询服务器",
     description: "发送此文本触发服务器状态查询"
+  },
+  {
+    key: "replyMode",
+    label: "回复模式 (image / text)",
+    type: "string",
+    default: "image",
+    description: "回复消息形态：image (发送高清图片卡片) 或 text (仅发送纯文本状态，响应更快且节省流量)"
   },
   {
     key: "uapisApiKey",

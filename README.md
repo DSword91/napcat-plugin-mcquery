@@ -11,6 +11,7 @@ NapCat 原生插件，用来查询 Minecraft **Java 版**服务器状态。
 ## 📌 核心特性
 
 - **多服务器支持**：支持配置单台或多台服务器，查询时会自动汇总并根据服务器数量动态生成自适应排版的高清状态卡片。
+- **双模响应控制**：支持自由选择 **`image` (发送高清卡片图)** 或 **`text` (仅发送纯文本状态，响应更快且节省流量)**。
 - **双重查询保障**：
   - **SLP (Server List Ping)**：优先通过 TCP 实现 Minecraft 协议握手，测量真实的 TCP 往返延迟，并支持 DNS SRV 记录解析（`_minecraft._tcp.xxx`）。
   - **uapis.cn API 兜底**：若宿主网络由于防火墙或穿透限制无法直连 SLP，自动降级使用 `uapis.cn` API 兜底查询。
@@ -22,7 +23,11 @@ NapCat 原生插件，用来查询 Minecraft **Java 版**服务器状态。
 
 ## 📸 状态展示
 
-### 状态回复效果（卡片/文本双模）：
+### 高清卡片效果：
+
+![MC服务器查询状态渲染图](assets/preview.png)
+
+### 纯文本效果：
 
 ```text
 🟢 MC 服务器状态
@@ -72,6 +77,8 @@ npm run build
 | **服务器列表配置** | （示例 JSON） | 配置要查询的服务器列表，支持 JSON 数组格式（支持 1 台或多台） |
 | **允许使用的群号** | （空） | 多个群号用逗号（中英文均可）或空格分隔。**留空则允许所有群查询** |
 | **查询触发命令** | `查询服务器` | 发送这段文字触发服务器状态查询 |
+| **回复模式** | `image` | 选 `image` 发送高清图片卡片；选 `text` 仅发送纯文本（省流量更快速） |
+| **uapis.cn API Key** | （空） | 可选。当 SLP 直连超时时，使用此 Key 调用 API 兜底查询 |
 
 ### 📄 服务器 JSON 配置说明
 
@@ -95,27 +102,11 @@ npm run build
 ]
 ```
 
-#### JSON 字段说明：
-- `name` *(string, 必填)*: 服务器显示名称。
-- `host` *(string, 必填)*: 服务器 IP 或域名。
-- `port` *(number, 可选)*: 服务器端口，默认 `25565`。
-- `rconEnabled` *(boolean, 可选)*: 是否开启该服务器的 RCON 查询，默认 `false`。
-- `rconHost` *(string, 可选)*: RCON 连接地址，留空则默认使用该服务器的 `host`。
-- `rconPort` *(number, 可选)*: RCON 端口号，默认 `25575`。
-- `rconPassword` *(string, 可选)*: RCON 密码。
-- `tpsCommand` *(string, 可选)*: 用于查询 TPS 的 RCON 命令（常见：`neoforge tps` / `spark tps` / `forge tps`）。
-
 ---
 
 ## 📟 管理员远程命令
 
 管理员可直接在群内发送 `服务器 <MC命令>` 远程向服务器发送 RCON 命令。
-
-* **使用前提**：目标服务器已开启 RCON 且配置了正确的 `rconPassword`。
-* **使用示例**：
-  * `服务器 list`
-  * `服务器 spark tps`
-  * `服务器 kill @e[type=item]`
 
 ---
 
