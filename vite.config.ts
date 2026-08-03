@@ -14,7 +14,7 @@ export default defineConfig({
       external: ['napcat-types', 'net', 'dns', 'dgram', 'fs', 'path', 'http', 'https'],
     },
     outDir: 'dist',
-    emptyOutDir: false,
-    minify: false,
+    emptyOutDir: true,
+    minify: true,
   },
 });

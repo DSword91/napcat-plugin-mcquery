@@ -32,7 +32,7 @@ interface McServerConfig {
   tpsCommand?: string;
 }
 
-/** 开源 GitHub 插件配置 */
+/** 插件配置 */
 interface McQueryConfig {
   /**
    * 服务器列表。
@@ -46,8 +46,6 @@ interface McQueryConfig {
   command: string;
   /** 回复模式：image (发送高清图片卡片) 或 text (仅发送纯文本状态) */
   replyMode: string;
-  /** uapis.cn API 密钥（可由用户在 NapCat WebUI 配置面板自行修改） */
-  uapisApiKey: string;
 }
 
 interface RconData {
@@ -69,13 +67,12 @@ interface McSlpResult {
 
 const DEFAULT_CONFIG: McQueryConfig = {
   servers: [
-    { name: "主服", host: "mc.example.com", port: 25565 },
-    { name: "副服", host: "mc2.example.com", port: 25565 },
+    { name: "主服", host: "mc.myluck.top", port: 25565 },
+    { name: "副服", host: "mc2.myluck.top", port: 25565 },
   ],
   allowedGroupIds: "",
   command: "查询服务器",
   replyMode: "image",
-  uapisApiKey: "",
 };
 
 let config: McQueryConfig = { ...DEFAULT_CONFIG };
@@ -128,7 +125,6 @@ function normalizeConfig(raw: any): McQueryConfig {
     allowedGroupIds: String(raw?.allowedGroupIds ?? DEFAULT_CONFIG.allowedGroupIds),
     command: String(raw?.command ?? DEFAULT_CONFIG.command).trim() || DEFAULT_CONFIG.command,
     replyMode: String(raw?.replyMode ?? DEFAULT_CONFIG.replyMode).trim() || "image",
-    uapisApiKey: String(raw?.uapisApiKey ?? DEFAULT_CONFIG.uapisApiKey).trim(),
   };
 }
 
@@ -138,7 +134,6 @@ function getUiConfig() {
     allowedGroupIds: config.allowedGroupIds,
     command: config.command,
     replyMode: config.replyMode,
-    uapisApiKey: config.uapisApiKey,
   };
 }
 
@@ -198,6 +193,17 @@ function formatServerText(serverData: any[]): string {
     .join("\n\n");
   return `📊 MC 服务器状态\n${text}`;
 }
+function findServerIndex(arg: string): { item: McServerConfig; index: number } | null {
+  const num = parseInt(arg, 10);
+  if (!isNaN(num) && num >= 1 && num <= config.servers.length) {
+    return { item: config.servers[num - 1], index: num - 1 };
+  }
+  const idx = config.servers.findIndex((s) => s.name.toLowerCase() === arg.toLowerCase());
+  if (idx !== -1) {
+    return { item: config.servers[idx], index: idx };
+  }
+  return null;
+}
 
 // ============ 消息处理 ============
 
@@ -205,61 +211,231 @@ export const plugin_onmessage: PluginModule["plugin_onmessage"] = async (
   ctx: any,
   event: any
 ) => {
-  if (event.post_type !== "message" || event.message_type !== "group") return;
+  if (event.post_type !== "message") return;
 
   const rawMsg = (event.raw_message ?? "").trim();
-  const groupId = String(event.group_id);
   const userId = String(event.user_id);
-  const isAllowed = isGroupAllowed(config.allowedGroupIds, groupId);
+  const messageType = event.message_type;
 
-  // ----- 管理员远程执行 RCON 命令 -----
-  if (rawMsg.startsWith("服务器 ") && userId === "594850008") {
-    const mcCmd = rawMsg.substring(4).trim();
-    if (!mcCmd) return;
-    const targetSrv = config.servers[0];
-    if (!targetSrv || !targetSrv.rconEnabled || !targetSrv.rconPassword) {
-      await sendGroupMsg(ctx, groupId, "⚠️ 未启用 RCON 或未配置 RCON 密码，无法执行命令");
+  // ===== 1. 群聊逻辑 (所有人只能：查询服务器) =====
+  if (messageType === "group") {
+    const groupId = String(event.group_id);
+
+    // 超级管理员远程执行 RCON 命令: "服务器 <命令>"（仅限 594850008）
+    if (rawMsg.startsWith("服务器 ") && userId === "594850008") {
+      const mcCmd = rawMsg.substring(4).trim();
+      if (!mcCmd) return;
+      const targetSrv = config.servers[0];
+      if (!targetSrv || !targetSrv.rconEnabled || !targetSrv.rconPassword) {
+        await sendGroupMsg(ctx, groupId, "⚠️ 未启用 RCON 或未配置 RCON 密码，无法执行命令");
+        return;
+      }
+      ctx.logger.log(`[MC查询] 管理员 ${userId} 执行命令: ${mcCmd}`);
+      try {
+        const rconHost = targetSrv.rconHost || targetSrv.host;
+        const rconPort = targetSrv.rconPort ?? 25575;
+        const result = await rconExecute(rconHost, rconPort, targetSrv.rconPassword, [mcCmd]);
+        const output = stripColorCodes(result[0] ?? "").trim() || "(无返回)";
+        await sendGroupMsg(ctx, groupId, `📟 执行结果:\n${output}`);
+      } catch (e: any) {
+        await sendGroupMsg(ctx, groupId, `🔴 执行失败: ${e.message}`);
+      }
       return;
     }
-    ctx.logger.log(`[MC查询] 管理员 ${userId} 执行命令: ${mcCmd}`);
+
+    // 群内只响应状态查询指令
+    if (rawMsg !== config.command) return;
+    const isAllowed = isGroupAllowed(config.allowedGroupIds, groupId);
+    if (!isAllowed) { await sendGroupMsg(ctx, groupId, "⚠️ 此命令仅限指定群使用"); return; }
+
+    ctx.logger.log(`[MC查询] 群 ${groupId} 用户 ${userId} 查询服务器状态 (模式: ${config.replyMode})`);
     try {
-      const rconHost = targetSrv.rconHost || targetSrv.host;
-      const rconPort = targetSrv.rconPort ?? 25575;
-      const result = await rconExecute(rconHost, rconPort, targetSrv.rconPassword, [mcCmd]);
-      const output = stripColorCodes(result[0] ?? "").trim() || "(无返回)";
-      await sendGroupMsg(ctx, groupId, `📟 执行结果:\n${output}`);
+      const serverData = await queryAllServers();
+      if (config.replyMode === "text") {
+        await sendGroupMsg(ctx, groupId, formatServerText(serverData));
+        return;
+      }
+      const renderApiUrl = "http://127.0.0.1:8000/api/mc/render";
+      const imgBase64 = await renderImage(renderApiUrl, { servers: serverData });
+      if (imgBase64) {
+        await sendGroupImage(ctx, groupId, `base64://${imgBase64}`);
+      } else {
+        await sendGroupMsg(ctx, groupId, formatServerText(serverData));
+      }
     } catch (e: any) {
-      await sendGroupMsg(ctx, groupId, `🔴 执行失败: ${e.message}`);
+      ctx.logger.log(`[MC查询] 查询失败: ${e.message}`);
+      await sendGroupMsg(ctx, groupId, `🔴 查询失败: ${e.message}`);
     }
     return;
   }
 
-  // ----- 查询服务器状态 -----
-  if (rawMsg !== config.command) return;
-  if (!isAllowed) { await sendGroupMsg(ctx, groupId, "⚠️ 此命令仅限指定群使用"); return; }
-
-  ctx.logger.log(`[MC查询] 群 ${groupId} 用户 ${userId} 查询服务器状态 (模式: ${config.replyMode})`);
-  try {
-    const serverData = await queryAllServers();
-
-    // 纯文本模式直接输出
-    if (config.replyMode === "text") {
-      await sendGroupMsg(ctx, groupId, formatServerText(serverData));
+  // ===== 2. 私聊逻辑（仅限主人 594850008 修改配置） =====
+  if (messageType === "private" && userId === "594850008") {
+    // 帮助
+    if (rawMsg === "MC帮助" || rawMsg === "MC服务器 帮助") {
+      const helpText =
+        `🎮 MC 服务器私聊管理指南：\n` +
+        `───────────────────\n` +
+        `📋 列表与查看：\n` +
+        `• MC列表 — 查看所有服务器列表\n` +
+        `• MC服务器 详情 <序号/名称> — 查看服务器详细参数\n\n` +
+        `➕ 添加与删除：\n` +
+        `• MC服务器 添加 <名称> <Host> [Port]\n` +
+        `  (例：MC服务器 添加 三服 mc3.example.com 25565)\n` +
+        `• MC服务器 删除 <序号/名称>\n` +
+        `  (例：MC服务器 删除 3)\n\n` +
+        `✏️ 修改具体参数：\n` +
+        `• MC服务器 修改 <序号/名称> <项> <值>\n` +
+        `💡 常用修改示例：\n` +
+        `• 修改名称: MC服务器 修改 1 名称 生存主服\n` +
+        `• 修改地址: MC服务器 修改 1 地址 play.example.com\n` +
+        `• 修改端口: MC服务器 修改 1 端口 25565\n` +
+        `• 开关RCON: MC服务器 修改 1 RCON 开启 (或 关)\n` +
+        `• RCON地址: MC服务器 修改 1 RCON地址 127.0.0.1\n` +
+        `• RCON端口: MC服务器 修改 1 RCON端口 25575\n` +
+        `• RCON密码: MC服务器 修改 1 RCON密码 123456\n` +
+        `• TPS指令: MC服务器 修改 1 TPS指令 spark tps`;
+      await sendPrivateMsg(ctx, userId, helpText);
       return;
     }
 
-    // 默认 image 图片卡片模式
-    const renderApiUrl = "http://127.0.0.1:8000/api/mc/render";
-    const imgBase64 = await renderImage(renderApiUrl, { servers: serverData });
-    if (imgBase64) {
-      await sendGroupImage(ctx, groupId, `base64://${imgBase64}`);
-    } else {
-      // 渲染失败时自动容错降级发送纯文本
-      await sendGroupMsg(ctx, groupId, formatServerText(serverData));
+    // MC列表 / MC服务器 列表
+    if (rawMsg === "MC列表" || rawMsg === "MC服务器 列表") {
+      if (config.servers.length === 0) {
+        await sendPrivateMsg(ctx, userId, "📋 当前未配置任何 MC 服务器，发送 [MC服务器 添加] 添加");
+        return;
+      }
+      const lines = config.servers.map((s, idx) => {
+        const rconStr = s.rconEnabled ? "🟢 RCON已开启" : "⚪ RCON关闭";
+        return `[${idx + 1}] ${s.name}: ${s.host}:${s.port ?? 25565} (${rconStr})`;
+      });
+      await sendPrivateMsg(ctx, userId, `📋 MC 服务器配置列表 (${config.servers.length}台)：\n\n${lines.join("\n")}`);
+      return;
     }
-  } catch (e: any) {
-    ctx.logger.log(`[MC查询] 查询失败: ${e.message}`);
-    await sendGroupMsg(ctx, groupId, `🔴 查询失败: ${e.message}`);
+
+    // MC服务器 详情 <序号/名称>
+    if (rawMsg.startsWith("MC服务器 详情")) {
+      const arg = rawMsg.replace(/^MC服务器\s+详情\s*/, "").trim();
+      if (!arg) {
+        await sendPrivateMsg(ctx, userId, "⚠️ 请指定服务器序号或名称，例：MC服务器 详情 1");
+        return;
+      }
+      const found = findServerIndex(arg);
+      if (!found) {
+        await sendPrivateMsg(ctx, userId, `⚠️ 未找到服务器 "${arg}"`);
+        return;
+      }
+      const { item, index } = found;
+      const pwdDisplay = item.rconPassword ? item.rconPassword : "未配置";
+      const detailText =
+        `🔎 [${index + 1}] ${item.name} 详细参数：\n` +
+        `───────────────────\n` +
+        `• 服务器名称：${item.name}\n` +
+        `• 连接地址：${item.host}\n` +
+        `• 连接端口：${item.port ?? 25565}\n` +
+        `• RCON 开关：${item.rconEnabled ? "已开启" : "已关闭"}\n` +
+        `• RCON 地址：${item.rconHost || item.host}\n` +
+        `• RCON 端口：${item.rconPort ?? 25575}\n` +
+        `• RCON 密码：${pwdDisplay}\n` +
+        `• TPS 命令：${item.tpsCommand || "neoforge tps"}`;
+      await sendPrivateMsg(ctx, userId, detailText);
+      return;
+    }
+
+    // MC服务器 添加 <名称> <Host> [Port]
+    if (rawMsg.startsWith("MC服务器 添加")) {
+      const args = rawMsg.replace(/^MC服务器\s+添加\s*/, "").trim().split(/\s+/);
+      if (args.length < 2) {
+        await sendPrivateMsg(ctx, userId, "⚠️ 用法格式错误！正确格式：\nMC服务器 添加 <显示名称> <服务器Host> [Port]\n例：MC服务器 添加 三服 mc3.example.com 25565");
+        return;
+      }
+      const name = args[0];
+      const host = args[1];
+      const port = args[2] ? (parseInt(args[2], 10) || 25565) : 25565;
+
+      if (config.servers.some((s) => s.name === name)) {
+        await sendPrivateMsg(ctx, userId, `⚠️ 已存在名为 "${name}" 的服务器！`);
+        return;
+      }
+
+      const newServer: McServerConfig = { name, host, port };
+      config.servers.push(newServer);
+      saveConfig();
+      await sendPrivateMsg(ctx, userId, `✅ 已成功添加服务器 [${config.servers.length}] ${name} (${host}:${port})`);
+      return;
+    }
+
+    // MC服务器 删除 <序号/名称>
+    if (rawMsg.startsWith("MC服务器 删除")) {
+      const arg = rawMsg.replace(/^MC服务器\s+删除\s*/, "").trim();
+      if (!arg) {
+        await sendPrivateMsg(ctx, userId, "⚠️ 请指定要删除的服务器序号或名称，例如：MC服务器 删除 2");
+        return;
+      }
+      const found = findServerIndex(arg);
+      if (!found) {
+        await sendPrivateMsg(ctx, userId, `⚠️ 未找到服务器 "${arg}"`);
+        return;
+      }
+      const removed = config.servers.splice(found.index, 1)[0];
+      saveConfig();
+      await sendPrivateMsg(ctx, userId, `🗑️ 已成功删除服务器 [${found.index + 1}] ${removed.name} (${removed.host})`);
+      return;
+    }
+
+    // MC服务器 修改 <序号/名称> <项> <值>
+    if (rawMsg.startsWith("MC服务器 修改")) {
+      const argsStr = rawMsg.replace(/^MC服务器\s+修改\s*/, "").trim();
+      const spaceIdx = argsStr.indexOf(" ");
+      if (spaceIdx === -1) {
+        await sendPrivateMsg(ctx, userId, "⚠️ 用法格式错误！正确格式：\nMC服务器 修改 <序号/名称> <参数项> <新值>\n例：MC服务器 修改 1 端口 25566");
+        return;
+      }
+      const targetArg = argsStr.substring(0, spaceIdx).trim();
+      const rest = argsStr.substring(spaceIdx + 1).trim();
+      const secondSpaceIdx = rest.indexOf(" ");
+      if (secondSpaceIdx === -1) {
+        await sendPrivateMsg(ctx, userId, "⚠️ 请输入要修改的参数项与新值，例：MC服务器 修改 1 端口 25566");
+        return;
+      }
+      const key = rest.substring(0, secondSpaceIdx).trim().toLowerCase();
+      const value = rest.substring(secondSpaceIdx + 1).trim();
+
+      const found = findServerIndex(targetArg);
+      if (!found) {
+        await sendPrivateMsg(ctx, userId, `⚠️ 未找到服务器 "${targetArg}"`);
+        return;
+      }
+      const srv = found.item;
+      let modifiedField = "";
+
+      switch (key) {
+        case "名称": case "name":
+          srv.name = value; modifiedField = `名称 -> ${value}`; break;
+        case "地址": case "host": case "ip":
+          srv.host = value; modifiedField = `地址 -> ${value}`; break;
+        case "端口": case "port":
+          srv.port = parseInt(value, 10) || 25565; modifiedField = `端口 -> ${srv.port}`; break;
+        case "rcon": case "rcon开关":
+          srv.rconEnabled = ["开启", "开", "on", "true", "1"].includes(value.toLowerCase());
+          modifiedField = `RCON开关 -> ${srv.rconEnabled ? "开启" : "关闭"}`; break;
+        case "rcon地址": case "rconhost":
+          srv.rconHost = value; modifiedField = `RCON地址 -> ${value}`; break;
+        case "rcon端口": case "rconport":
+          srv.rconPort = parseInt(value, 10) || 25575; modifiedField = `RCON端口 -> ${srv.rconPort}`; break;
+        case "rcon密码": case "rconpwd": case "rconpassword": case "rconpass":
+          srv.rconPassword = value; modifiedField = `RCON密码 -> ${value}`; break;
+        case "tps指令": case "tpscmd": case "tps":
+          srv.tpsCommand = value; modifiedField = `TPS指令 -> ${value}`; break;
+        default:
+          await sendPrivateMsg(ctx, userId, `⚠️ 未知的参数项 "${key}"！可修改项：名称, 地址, 端口, RCON, RCON地址, RCON端口, RCON密码, TPS指令`);
+          return;
+      }
+
+      saveConfig();
+      await sendPrivateMsg(ctx, userId, `✏️ 已成功修改服务器 [${found.index + 1}] ${srv.name}: ${modifiedField}`);
+      return;
+    }
   }
 };
 
@@ -318,13 +494,6 @@ export const plugin_config_ui = [
     default: "image",
     description: "回复消息形态：image (发送高清图片卡片) 或 text (仅发送纯文本状态，响应更快且节省流量)",
   },
-  {
-    key: "uapisApiKey",
-    label: "uapis.cn API Key",
-    type: "string",
-    default: "",
-    description: "uapis.cn MC 状态查询 API 密钥（可选。当 SLP 直连超时时，使用此 Key 调用 API 兜底查询）",
-  },
 ];
 
 export const plugin_get_config = () => getUiConfig();
@@ -365,7 +534,7 @@ interface UapisResult {
 
 function queryUapisApi(host: string, port?: number): Promise<UapisResult | null> {
   return new Promise((resolve, reject) => {
-    const apiKey = config.uapisApiKey ? config.uapisApiKey.trim() : "";
+    const apiKey = "uapi-xky-qzi-4RR4iKGwZ5aHlZjohyGjBAUDtRng33c7";
     const server = port && port !== 25565 ? `${host}:${port}` : host;
     const url = `https://uapis.cn/api/v1/game/minecraft/serverstatus?server=${encodeURIComponent(server)}`;
     const headers: Record<string, string> = {};
@@ -420,13 +589,22 @@ function readVarInt(buf: Buffer, offset: number): [number, number] {
   return [value, pos - offset];
 }
 
+const _srvCache = new Map<string, { host: string; port: number; ts: number }>();
+const SRV_CACHE_TTL = 300_000; // 5 min
+
 function resolveSrv(host: string): Promise<{ host: string; port: number } | null> {
+  const cached = _srvCache.get(host);
+  if (cached && Date.now() - cached.ts < SRV_CACHE_TTL) {
+    return Promise.resolve({ host: cached.host, port: cached.port });
+  }
   return new Promise((resolve) => {
     const timeout = setTimeout(() => resolve(null), 3000);
     dns.resolveSrv(`_minecraft._tcp.${host}`, (err, records) => {
       clearTimeout(timeout);
       if (err || !records?.length) { resolve(null); return; }
-      resolve({ host: records[0].name, port: records[0].port });
+      const res = { host: records[0].name, port: records[0].port };
+      _srvCache.set(host, { ...res, ts: Date.now() });
+      resolve(res);
     });
   });
 }
@@ -640,7 +818,7 @@ function rconExecute(
     let cmdIndex = 0, requestId = 0, authenticated = false;
     let buffer = Buffer.alloc(0), currentResponse = "";
     let responseTimer: ReturnType<typeof setTimeout> | null = null;
-    const RESPONSE_WAIT = 250;
+    const RESPONSE_WAIT = 100;
 
     const timer = setTimeout(() => { socket.destroy(); reject(new Error("RCON 超时")); }, timeout);
 
@@ -753,5 +931,10 @@ async function sendGroupImage(ctx: any, groupId: string, fileValue: string) {
     message_type: "group" as const,
     group_id: groupId,
   };
+  await ctx.actions.call("send_msg", params, ctx.adapterName, ctx.pluginManager.config);
+}
+
+async function sendPrivateMsg(ctx: any, userId: string, text: string) {
+  const params: OB11PostSendMsg = { message: text, message_type: "private", user_id: userId };
   await ctx.actions.call("send_msg", params, ctx.adapterName, ctx.pluginManager.config);
 }
